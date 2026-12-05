@@ -30,7 +30,17 @@ class CropRecommendationController extends Controller
         if ($hasHistoryTable && $request->filled('history')) {
             $history = RecommendationHistory::find($request->integer('history'));
             if ($history !== null) {
-                $result = $history->results_json;
+                $allowedKeys = array_flip([
+                    'input',
+                    'weather',
+                    'weights',
+                    'dataset_ranges',
+                    'range_warnings',
+                    'primary_recommendation',
+                    'top5_wp',
+                    'all_crops',
+                ]);
+                $result = array_intersect_key($history->results_json ?? [], $allowedKeys);
                 $result['location'] = [
                     'latitude' => $history->latitude,
                     'longitude' => $history->longitude,
@@ -132,7 +142,6 @@ class CropRecommendationController extends Controller
         ];
 
         $primary = $result['primary_recommendation'];
-        $topsisTop1 = $result['topsis_top1'];
 
         $history = RecommendationHistory::create([
             'n' => $fullInput['N'],
@@ -149,11 +158,6 @@ class CropRecommendationController extends Controller
             'top1_wp_nama_id' => $primary['nama_id'],
             'top1_wp_score' => $primary['P_WP'],
             'top1_wp_ln_p' => $primary['lnP'],
-            'top1_topsis_kode' => $topsisTop1['kode'],
-            'top1_topsis_label' => $topsisTop1['label'],
-            'top1_topsis_nama_id' => $topsisTop1['nama_id'],
-            'top1_topsis_score' => $topsisTop1['V_TOPSIS'],
-            'agreement_status' => $result['agreement_status'],
             'range_warnings' => $result['range_warnings'],
             'results_json' => $result,
         ]);

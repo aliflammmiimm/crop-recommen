@@ -31,7 +31,7 @@ class SpkCalculatorTest extends TestCase
         $this->assertEqualsWithDelta(1.0, array_sum($weights), 1e-12);
     }
 
-    public function test_kasus_sistem_matches_reference_scores_and_ranks_within_tolerance(): void
+    public function test_kasus_sistem_matches_reference_wp_scores_and_ranks_within_tolerance(): void
     {
         $kasusSistem = collect($this->referenceCases)->firstWhere('kasus', 'Kasus_Sistem');
         $this->assertNotNull($kasusSistem);
@@ -39,18 +39,8 @@ class SpkCalculatorTest extends TestCase
         $result = $this->calculator->calculate($kasusSistem['input']);
 
         $this->assertSame($kasusSistem['rekomendasi_utama_wp'], $result['primary_recommendation']['label']);
-        $this->assertSame($kasusSistem['top1_topsis'], $result['topsis_top1']['label']);
-        $this->assertSame('Sepakat', $result['agreement_status']);
 
         $byLabel = collect($result['all_crops'])->keyBy('label');
-
-        foreach ($kasusSistem['top5_topsis'] as $expected) {
-            $actual = $byLabel->get($expected['Tanaman']);
-            $this->assertNotNull($actual);
-            $this->assertSame($expected['Kode'], $actual['kode']);
-            $this->assertSame($expected['Rank_TOPSIS'], $actual['Rank_TOPSIS']);
-            $this->assertEqualsWithDelta($expected['V_TOPSIS'], $actual['V_TOPSIS'], 1e-6);
-        }
 
         foreach ($kasusSistem['top5_wp'] as $expected) {
             $actual = $byLabel->get($expected['Tanaman']);
@@ -59,10 +49,13 @@ class SpkCalculatorTest extends TestCase
             $this->assertSame($expected['Rank_WP'], $actual['Rank_WP']);
             $this->assertEqualsWithDelta($expected['lnP'], $actual['lnP'], 1e-6);
             $this->assertEqualsWithDelta($expected['P_WP'], $actual['P_WP'], 1e-6);
+
+            $sumContrib = array_sum(array_column($actual['criteria'], 'wp_contribution'));
+            $this->assertEqualsWithDelta($actual['lnP'], $sumContrib, 1e-12);
         }
     }
 
-    public function test_kasus_sistem_all_22_crops_match_csv_reference_within_tolerance(): void
+    public function test_kasus_sistem_all_22_crops_match_csv_wp_reference_within_tolerance(): void
     {
         $kasusSistem = collect($this->referenceCases)->firstWhere('kasus', 'Kasus_Sistem');
         $result = $this->calculator->calculate($kasusSistem['input']);
@@ -81,9 +74,7 @@ class SpkCalculatorTest extends TestCase
             $actual = $byLabel->get($assoc['Tanaman']);
             $this->assertNotNull($actual);
             $this->assertSame($assoc['Kode'], $actual['kode']);
-            $this->assertSame((int) $assoc['Rank_TOPSIS'], $actual['Rank_TOPSIS']);
             $this->assertSame((int) $assoc['Rank_WP'], $actual['Rank_WP']);
-            $this->assertEqualsWithDelta((float) $assoc['V_TOPSIS'], $actual['V_TOPSIS'], 1e-6);
             $this->assertEqualsWithDelta((float) $assoc['lnP'], $actual['lnP'], 1e-6);
             $this->assertEqualsWithDelta((float) $assoc['P_WP'], $actual['P_WP'], 1e-6);
             $checked++;
@@ -92,7 +83,7 @@ class SpkCalculatorTest extends TestCase
         $this->assertSame(22, $checked);
     }
 
-    public function test_all_reference_cases_match_top1_recommendation_and_topsis_agreement_status(): void
+    public function test_all_reference_cases_match_primary_wp_recommendation(): void
     {
         foreach ($this->referenceCases as $case) {
             $result = $this->calculator->calculate($case['input']);
@@ -100,20 +91,13 @@ class SpkCalculatorTest extends TestCase
             $this->assertSame(
                 $case['rekomendasi_utama_wp'],
                 $result['primary_recommendation']['label'],
-                "Primary Fuzzy WP mismatch on {$case['kasus']}"
+                "Primary WP mismatch on {$case['kasus']}"
             );
-            $this->assertSame(
-                $case['top1_topsis'],
-                $result['topsis_top1']['label'],
-                "Top-1 TOPSIS mismatch on {$case['kasus']}"
-            );
-
-            $expectedAgreement = $case['rekomendasi_utama_wp'] === $case['top1_topsis'] ? 'Sepakat' : 'Berbeda';
-            $this->assertSame($expectedAgreement, $result['agreement_status']);
+            $this->assertSame(1, $result['primary_recommendation']['Rank_WP']);
         }
     }
 
-    public function test_extreme_out_of_range_k_300_produces_valid_non_nan_scores_and_warning(): void
+    public function test_extreme_out_of_range_k_300_produces_valid_non_nan_wp_scores_and_warning(): void
     {
         $result = $this->calculator->calculate([
             'N' => 90,
@@ -130,33 +114,29 @@ class SpkCalculatorTest extends TestCase
         $this->assertCount(22, $result['all_crops']);
 
         foreach ($result['all_crops'] as $crop) {
-            $this->assertFalse(is_nan($crop['V_TOPSIS']));
             $this->assertFalse(is_nan($crop['lnP']));
             $this->assertFalse(is_nan($crop['P_WP']));
-            $this->assertGreaterThanOrEqual(0.0, $crop['V_TOPSIS']);
-            $this->assertLessThanOrEqual(1.0, $crop['V_TOPSIS']);
+            $this->assertGreaterThan(0.0, $crop['P_WP']);
+            $this->assertLessThanOrEqual(1.0, $crop['P_WP']);
         }
     }
 
-    public function test_topsis_and_fuzzy_wp_lists_are_sorted_descending_by_score(): void
+    public function test_wp_list_is_sorted_descending_by_ln_p_and_p_wp(): void
     {
         $kasus3 = collect($this->referenceCases)->firstWhere('kasus', 'Kasus_3');
         $result = $this->calculator->calculate($kasus3['input']);
 
         $this->assertCount(22, $result['all_crops']);
-        $this->assertCount(22, $result['all_crops_topsis']);
-        $this->assertSame('Berbeda', $result['agreement_status']);
+        $this->assertCount(5, $result['top5_wp']);
 
         $prevLnP = INF;
-        foreach ($result['all_crops'] as $crop) {
+        $prevPWp = INF;
+        foreach ($result['all_crops'] as $idx => $crop) {
+            $this->assertSame($idx + 1, $crop['Rank_WP']);
             $this->assertLessThanOrEqual($prevLnP, $crop['lnP']);
+            $this->assertLessThanOrEqual($prevPWp, $crop['P_WP']);
             $prevLnP = $crop['lnP'];
-        }
-
-        $prevV = INF;
-        foreach ($result['all_crops_topsis'] as $crop) {
-            $this->assertLessThanOrEqual($prevV, $crop['V_TOPSIS']);
-            $prevV = $crop['V_TOPSIS'];
+            $prevPWp = $crop['P_WP'];
         }
     }
 }

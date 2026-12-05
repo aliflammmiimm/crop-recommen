@@ -114,7 +114,7 @@ class SpkCalculatorService
     }
 
     /**
-     * Compute Gaussian suitability, TOPSIS, and Fuzzy WP scores and rankings for all 22 crops.
+     * Compute Gaussian suitability and Weighted Product (WP) scores and rankings for all 22 crops.
      *
      * @param  array<string, float|int|string>  $input
      * @return array<string, mixed>
@@ -136,73 +136,24 @@ class SpkCalculatorService
         $eps = (float) ($this->params['metadata']['eps'] ?? 1e-9);
         $sigmaAdd = (float) ($this->params['metadata']['sigma_add'] ?? 1e-6);
 
-        // 1. Gaussian suitability: S_ij = exp(-0.5 * ((x_j - mu_ij) / sd_ij)^2)
-        // Note: sd in model_params.json already includes + sigma_add.
-        $suitability = [];
+        // 1. Gaussian suitability S_ij = exp(-0.5 * ((x_j - mu_ij) / sd_ij)^2)
+        //    and Weighted Product ln P_i = sum_j w_j * ln(S_ij + eps), P_i = exp(ln P_i).
+        $rawResults = [];
         foreach ($crops as $idx => $crop) {
+            $lnP = 0.0;
+            $criteriaDetails = [];
+
             foreach ($features as $feature) {
                 $mu = (float) $crop['mu'][$feature];
                 $sd = (float) $crop['sd'][$feature];
                 if ($sd <= 0.0) {
                     $sd = $sigmaAdd;
                 }
+
                 $z = ($normalizedInput[$feature] - $mu) / $sd;
-                $suitability[$idx][$feature] = exp(-0.5 * $z * $z);
-            }
-        }
-
-        // 2. TOPSIS vector normalization with S_safe = S_ij + eps
-        $normDenom = [];
-        foreach ($features as $feature) {
-            $sumSquares = 0.0;
-            foreach ($crops as $idx => $crop) {
-                $sSafe = $suitability[$idx][$feature] + $eps;
-                $sumSquares += $sSafe * $sSafe;
-            }
-            $normDenom[$feature] = sqrt($sumSquares);
-        }
-
-        // 3. Weighted normalized matrix y_ij and ideal positive (A+) / negative (A-)
-        $weightedNormalized = [];
-        $idealPos = [];
-        $idealNeg = [];
-        foreach ($features as $feature) {
-            $idealPos[$feature] = -INF;
-            $idealNeg[$feature] = INF;
-            $denom = $normDenom[$feature];
-
-            foreach ($crops as $idx => $crop) {
-                $sSafe = $suitability[$idx][$feature] + $eps;
-                $normVal = $denom > 0.0 ? ($sSafe / $denom) : 0.0;
-                $yVal = $weights[$feature] * $normVal;
-                $weightedNormalized[$idx][$feature] = $yVal;
-
-                if ($yVal > $idealPos[$feature]) {
-                    $idealPos[$feature] = $yVal;
-                }
-                if ($yVal < $idealNeg[$feature]) {
-                    $idealNeg[$feature] = $yVal;
-                }
-            }
-        }
-
-        // 4. Separation distances (D+, D-), TOPSIS score V_i, and Fuzzy WP (lnP, P_WP)
-        $rawResults = [];
-        foreach ($crops as $idx => $crop) {
-            $dpSq = 0.0;
-            $dmSq = 0.0;
-            $lnP = 0.0;
-            $criteriaDetails = [];
-
-            foreach ($features as $feature) {
-                $yVal = $weightedNormalized[$idx][$feature];
-                $dpDiff = $yVal - $idealPos[$feature];
-                $dmDiff = $yVal - $idealNeg[$feature];
-                $dpSq += $dpDiff * $dpDiff;
-                $dmSq += $dmDiff * $dmDiff;
-
-                $sVal = $suitability[$idx][$feature];
-                $lnP += $weights[$feature] * log($sVal + $eps);
+                $sVal = exp(-0.5 * $z * $z);
+                $wpContribution = $weights[$feature] * log($sVal + $eps);
+                $lnP += $wpContribution;
 
                 $meta = self::FEATURE_META[$feature] ?? ['label' => $feature, 'unit' => ''];
                 $criteriaDetails[$feature] = [
@@ -210,19 +161,15 @@ class SpkCalculatorService
                     'label' => $meta['label'],
                     'unit' => $meta['unit'],
                     'input' => $normalizedInput[$feature],
-                    'mu' => (float) $crop['mu'][$feature],
-                    'sd' => (float) $crop['sd'][$feature],
+                    'mu' => $mu,
+                    'sd' => $sd,
                     'weight' => $weights[$feature],
                     'suitability' => $sVal,
+                    'wp_contribution' => $wpContribution,
                 ];
             }
 
-            $dp = sqrt($dpSq);
-            $dm = sqrt($dmSq);
-            $denomDist = $dp + $dm;
-            $vTopsis = $denomDist > 0.0 ? ($dm / $denomDist) : 0.0;
             $pWp = exp($lnP);
-
             $label = (string) $crop['label'];
             $relativeImagePath = "images/crops/{$label}.jpg";
             $hasPhoto = file_exists(public_path($relativeImagePath));
@@ -234,47 +181,29 @@ class SpkCalculatorService
                 'image_path' => $relativeImagePath,
                 'image_url' => $hasPhoto ? "/{$relativeImagePath}" : '/images/crops/fallback.svg',
                 'has_photo' => $hasPhoto,
-                'V_TOPSIS' => $vTopsis,
-                'D_plus' => $dp,
-                'D_minus' => $dm,
                 'lnP' => $lnP,
                 'P_WP' => $pWp,
                 'criteria' => $criteriaDetails,
             ];
         }
 
-        // 5. Assign competition ranks matching notebook: r = 1 + count(score_k > score_i)
+        // 2. Assign competition ranks: r = 1 + count(lnP_k > lnP_i)
         $nCrops = count($rawResults);
         for ($i = 0; $i < $nCrops; $i++) {
-            $rankTopsis = 1;
             $rankWp = 1;
             for ($k = 0; $k < $nCrops; $k++) {
-                if ($rawResults[$k]['V_TOPSIS'] > $rawResults[$i]['V_TOPSIS']) {
-                    $rankTopsis++;
-                }
                 if ($rawResults[$k]['lnP'] > $rawResults[$i]['lnP']) {
                     $rankWp++;
                 }
             }
-            $rawResults[$i]['Rank_TOPSIS'] = $rankTopsis;
             $rawResults[$i]['Rank_WP'] = $rankWp;
         }
 
-        // Sort by Fuzzy WP rank (primary recommendation system)
+        // 3. Sort descending by Weighted Product (lnP)
         $allByWp = $rawResults;
         usort($allByWp, static function (array $a, array $b): int {
             return [$a['Rank_WP'], -$a['lnP'], $a['kode']] <=> [$b['Rank_WP'], -$b['lnP'], $b['kode']];
         });
-
-        // Sort by TOPSIS rank
-        $allByTopsis = $rawResults;
-        usort($allByTopsis, static function (array $a, array $b): int {
-            return [$a['Rank_TOPSIS'], -$a['V_TOPSIS'], $a['kode']] <=> [$b['Rank_TOPSIS'], -$b['V_TOPSIS'], $b['kode']];
-        });
-
-        $primaryRecommendation = $allByWp[0];
-        $topsisTop1 = $allByTopsis[0];
-        $isAgreed = $primaryRecommendation['label'] === $topsisTop1['label'];
 
         return [
             'input' => $normalizedInput,
@@ -286,14 +215,9 @@ class SpkCalculatorService
             'weights' => $weights,
             'dataset_ranges' => $this->getDatasetRanges(),
             'range_warnings' => $this->checkRangeWarnings($normalizedInput),
-            'primary_recommendation' => $primaryRecommendation,
-            'topsis_top1' => $topsisTop1,
-            'agreement_status' => $isAgreed ? 'Sepakat' : 'Berbeda',
-            'is_agreed' => $isAgreed,
+            'primary_recommendation' => $allByWp[0],
             'top5_wp' => array_slice($allByWp, 0, 5),
-            'top5_topsis' => array_slice($allByTopsis, 0, 5),
             'all_crops' => $allByWp,
-            'all_crops_topsis' => $allByTopsis,
         ];
     }
 }

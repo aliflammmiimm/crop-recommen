@@ -3,7 +3,7 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Rekomendasi Tanaman — SPK TOPSIS & Fuzzy WP</title>
+    <title>Rekomendasi Tanaman — SPK Weighted Product</title>
     <style>
         :root {
             --bg-page: #f5f7f9;
@@ -657,7 +657,7 @@
             background: #ffffff;
             border-radius: 14px;
             width: 100%;
-            max-width: 720px;
+            max-width: 780px;
             max-height: 90vh;
             overflow-y: auto;
             box-shadow: 0 20px 45px rgba(15, 23, 42, 0.25);
@@ -868,7 +868,7 @@
                 </svg>
                 <span class="brand-title">Rekomendasi Tanaman</span>
             </a>
-            <span class="brand-subtitle">SPK TOPSIS &amp; Fuzzy WP · Cuaca Real-Time Open-Meteo</span>
+            <span class="brand-subtitle">SPK Weighted Product · Cuaca Real-Time Open-Meteo</span>
         </div>
     </header>
 
@@ -877,7 +877,7 @@
             <div class="print-only" style="margin-bottom: 16px; border-bottom: 2px solid #1e293b; padding-bottom: 10px;">
                 <h1 style="font-size: 20px; font-weight: 800;">Laporan Hasil Rekomendasi Tanaman</h1>
                 <p style="font-size: 12px; color: #475569; margin-top: 2px;">
-                    Metode: Pembobotan Random Forest + Kesesuaian Gaussian + Fuzzy Weighted Product &amp; TOPSIS
+                    Metode: Pembobotan Random Forest + Kesesuaian Gaussian + Weighted Product (WP)
                 </p>
                 <p style="font-size: 12px; margin-top: 6px;">
                     <strong>Input Tanah &amp; Lokasi:</strong>
@@ -1092,17 +1092,6 @@
             <section class="card" aria-label="Hasil Rekomendasi">
                 <div class="card-header">
                     <h2 class="card-title">Hasil Rekomendasi</h2>
-                    @if ($result)
-                        <span
-                            class="badge {{ $result['is_agreed'] ? 'badge-agreed' : 'badge-diff' }}"
-                            title="Perbandingan Peringkat #1 Fuzzy WP ({{ $result['primary_recommendation']['nama_id'] }}) dengan Peringkat #1 TOPSIS ({{ $result['topsis_top1']['nama_id'] }})"
-                        >
-                            {{ $result['agreement_status'] }}
-                            @if (! $result['is_agreed'])
-                                · TOPSIS #1: {{ $result['topsis_top1']['nama_id'] }}
-                            @endif
-                        </span>
-                    @endif
                 </div>
 
                 @if (! $result)
@@ -1135,6 +1124,19 @@
                     @php
                         $top1 = $result['primary_recommendation'];
                         $others = array_slice($result['top5_wp'], 1, 4);
+                        $fmtWp = static function (float $v): string {
+                            if ($v >= 0.001) {
+                                return number_format($v, 4);
+                            }
+                            if ($v >= 0.000001) {
+                                return number_format($v, 6);
+                            }
+                            if ($v > 0.0) {
+                                return sprintf('%.3e', $v);
+                            }
+
+                            return '0.0000';
+                        };
                     @endphp
 
                     {{-- Peringkat #1: Banner Foto Besar --}}
@@ -1148,7 +1150,7 @@
                         <div class="top1-overlay">
                             <div class="top1-meta">
                                 <span class="rank-tag">#1 Rekomendasi Utama · {{ $top1['kode'] }}</span>
-                                <span style="font-size:11.5px;color:var(--text-muted);">Fuzzy WP &amp; TOPSIS</span>
+                                <span style="font-size:11.5px;color:var(--text-muted);">Weighted Product (WP)</span>
                             </div>
                             <div class="top1-title-row">
                                 <h3 class="top1-name">{{ $top1['nama_id'] }} ({{ ucfirst($top1['label']) }})</h3>
@@ -1161,10 +1163,8 @@
                                 </button>
                             </div>
                             <p class="scores-line">
-                                TOPSIS: <strong>{{ number_format($top1['V_TOPSIS'], 3) }}</strong>
-                                &nbsp;|&nbsp;
-                                Fuzzy WP: <strong>{{ number_format($top1['P_WP'], 3) }}</strong>
-                                <span style="color:var(--text-soft);">(ln P: {{ number_format($top1['lnP'], 3) }})</span>
+                                Skor WP (P<sub>i</sub>): <strong>{{ $fmtWp((float) $top1['P_WP']) }}</strong>
+                                <span style="color:var(--text-soft);">(ln P: {{ number_format((float) $top1['lnP'], 3) }})</span>
                             </p>
                         </div>
                     </div>
@@ -1182,10 +1182,9 @@
                                 <div class="rank-info">
                                     <div class="rank-sub">Peringkat #{{ $crop['Rank_WP'] }} · {{ $crop['kode'] }}</div>
                                     <div class="rank-name">{{ $crop['nama_id'] }} ({{ ucfirst($crop['label']) }})</div>
-                                    <div class="scores-line" style="margin-top:2px;display:flex;flex-wrap:wrap;gap:2px 6px;">
-                                        <span style="white-space:nowrap;">TOPSIS: <strong>{{ number_format($crop['V_TOPSIS'], 3) }}</strong></span>
-                                        <span style="color:var(--border-strong);">|</span>
-                                        <span style="white-space:nowrap;">Fuzzy WP: <strong>{{ number_format($crop['P_WP'], 3) }}</strong></span>
+                                    <div class="scores-line" style="margin-top:2px;">
+                                        Skor WP (P<sub>i</sub>): <strong>{{ $fmtWp((float) $crop['P_WP']) }}</strong>
+                                        <span style="color:var(--text-soft);">(ln P: {{ number_format((float) $crop['lnP'], 3) }})</span>
                                     </div>
                                 </div>
                                 <button
@@ -1215,13 +1214,11 @@
                         <table class="modal-table">
                             <thead>
                                 <tr>
-                                    <th>Rank WP</th>
+                                    <th>Peringkat</th>
                                     <th>Kode</th>
                                     <th>Tanaman</th>
-                                    <th>P_WP</th>
+                                    <th>Skor WP (P<sub>i</sub>)</th>
                                     <th>ln P</th>
-                                    <th>V_TOPSIS</th>
-                                    <th>Rank TOPSIS</th>
                                 </tr>
                             </thead>
                             <tbody>
@@ -1230,10 +1227,8 @@
                                         <td>#{{ $crop['Rank_WP'] }}</td>
                                         <td>{{ $crop['kode'] }}</td>
                                         <td>{{ $crop['nama_id'] }} ({{ $crop['label'] }})</td>
-                                        <td>{{ number_format($crop['P_WP'], 6) }}</td>
-                                        <td>{{ number_format($crop['lnP'], 4) }}</td>
-                                        <td>{{ number_format($crop['V_TOPSIS'], 6) }}</td>
-                                        <td>#{{ $crop['Rank_TOPSIS'] }}</td>
+                                        <td>{{ $fmtWp((float) $crop['P_WP']) }}</td>
+                                        <td>{{ number_format((float) $crop['lnP'], 4) }}</td>
                                     </tr>
                                 @endforeach
                             </tbody>
@@ -1244,6 +1239,21 @@
         </div>
 
         @if ($recentHistories->isNotEmpty())
+            @php
+                $fmtWpHist = static function (float $v): string {
+                    if ($v >= 0.001) {
+                        return number_format($v, 4);
+                    }
+                    if ($v >= 0.000001) {
+                        return number_format($v, 6);
+                    }
+                    if ($v > 0.0) {
+                        return sprintf('%.3e', $v);
+                    }
+
+                    return '0.0000';
+                };
+            @endphp
             <section class="history-card no-print" aria-label="Riwayat Rekomendasi Terakhir">
                 <div class="history-header">
                     <div style="font-size:14px;font-weight:700;color:var(--text-main);">Riwayat Analisis Terakhir</div>
@@ -1280,8 +1290,8 @@
                                     </div>
                                 </div>
                             </div>
-                            <span class="badge {{ $item->agreement_status === 'Sepakat' ? 'badge-agreed' : 'badge-diff' }}" style="padding:2px 8px;font-size:11px;flex-shrink:0;">
-                                {{ $item->agreement_status }}
+                            <span class="badge badge-agreed" style="padding:2px 8px;font-size:11px;flex-shrink:0;">
+                                WP: {{ $fmtWpHist((float) $item->top1_wp_score) }}
                             </span>
                         </a>
                     @endforeach
@@ -1306,16 +1316,16 @@
                     <img id="modal-detail-img" src="/images/crops/fallback.svg" alt="" style="width:88px;height:66px;object-fit:cover;border-radius:10px;border:1px solid var(--border);">
                     <div style="display:grid;grid-template-columns:repeat(3,auto);gap:14px;font-size:12.5px;">
                         <div>
-                            <div style="color:var(--text-muted);">Fuzzy WP</div>
+                            <div style="color:var(--text-muted);">Peringkat</div>
+                            <strong id="modal-detail-rank"></strong>
+                        </div>
+                        <div>
+                            <div style="color:var(--text-muted);">Skor WP (P<sub>i</sub>)</div>
                             <strong id="modal-detail-wp"></strong>
                         </div>
                         <div>
-                            <div style="color:var(--text-muted);">ln P</div>
+                            <div style="color:var(--text-muted);">ln P<sub>i</sub></div>
                             <strong id="modal-detail-lnp"></strong>
-                        </div>
-                        <div>
-                            <div style="color:var(--text-muted);">TOPSIS</div>
-                            <strong id="modal-detail-topsis"></strong>
                         </div>
                     </div>
                 </div>
@@ -1327,8 +1337,9 @@
                                 <th>Kriteria</th>
                                 <th>Input Aktual</th>
                                 <th>Profil Ideal (μ ± σ)</th>
-                                <th>Bobot RF</th>
+                                <th>Bobot (w<sub>j</sub>)</th>
                                 <th>Kesesuaian (S<sub>ij</sub>)</th>
+                                <th>Kontribusi WP (w<sub>j</sub>·ln S<sub>ij</sub>)</th>
                             </tr>
                         </thead>
                         <tbody id="modal-detail-rows"></tbody>
@@ -1344,7 +1355,7 @@
                     <div>
                         <h3 id="modal-all-title" style="font-size:18px;font-weight:800;">Peringkat Lengkap 22 Tanaman</h3>
                         <p style="font-size:13px;color:var(--text-muted);">
-                            Diurutkan berdasarkan nilai Fuzzy WP (P<sub>i</sub>), disertai skor dan peringkat TOPSIS (V<sub>i</sub>).
+                            Diurutkan berdasarkan nilai Weighted Product (P<sub>i</sub>).
                         </p>
                     </div>
                     <button type="button" class="modal-close" data-close-modal="modal-all-crops" aria-label="Tutup modal">&times;</button>
@@ -1354,13 +1365,11 @@
                     <table class="modal-table">
                         <thead>
                             <tr>
-                                <th>Rank WP</th>
+                                <th>Peringkat</th>
                                 <th>Kode</th>
                                 <th>Tanaman</th>
-                                <th>Fuzzy WP (P<sub>i</sub>)</th>
+                                <th>Skor WP (P<sub>i</sub>)</th>
                                 <th>ln P<sub>i</sub></th>
-                                <th>TOPSIS (V<sub>i</sub>)</th>
-                                <th>Rank TOPSIS</th>
                                 <th>Aksi</th>
                             </tr>
                         </thead>
@@ -1370,10 +1379,8 @@
                                     <td><strong>#{{ $crop['Rank_WP'] }}</strong></td>
                                     <td>{{ $crop['kode'] }}</td>
                                     <td>{{ $crop['nama_id'] }} <span style="color:var(--text-muted);">({{ ucfirst($crop['label']) }})</span></td>
-                                    <td>{{ number_format($crop['P_WP'], 6) }}</td>
-                                    <td>{{ number_format($crop['lnP'], 4) }}</td>
-                                    <td>{{ number_format($crop['V_TOPSIS'], 6) }}</td>
-                                    <td>#{{ $crop['Rank_TOPSIS'] }}</td>
+                                    <td>{{ $fmtWp((float) $crop['P_WP']) }}</td>
+                                    <td>{{ number_format((float) $crop['lnP'], 4) }}</td>
                                     <td>
                                         <button type="button" class="btn-detail" data-crop-code="{{ $crop['kode'] }}">
                                             Detail
@@ -1387,8 +1394,26 @@
             </div>
         </div>
 
+        @php
+            $allowedCropKeys = array_flip([
+                'kode',
+                'label',
+                'nama_id',
+                'image_path',
+                'image_url',
+                'has_photo',
+                'lnP',
+                'P_WP',
+                'Rank_WP',
+                'criteria',
+            ]);
+            $cropsForJs = collect($result['all_crops'])
+                ->keyBy('kode')
+                ->map(static fn (array $crop): array => array_intersect_key($crop, $allowedCropKeys))
+                ->all();
+        @endphp
         <script>
-            window.__SPK_CROPS__ = @json(collect($result['all_crops'])->keyBy('kode'));
+            window.__SPK_CROPS__ = @json($cropsForJs);
         </script>
     @endif
 
@@ -1592,9 +1617,10 @@
                     this.src = '/images/crops/fallback.svg';
                 };
 
-                document.getElementById('modal-detail-wp').textContent = Number(crop.P_WP).toFixed(6) + ' (#' + crop.Rank_WP + ')';
+                document.getElementById('modal-detail-rank').textContent = '#' + crop.Rank_WP;
+                const pWpNum = Number(crop.P_WP);
+                document.getElementById('modal-detail-wp').textContent = pWpNum >= 0.000001 || pWpNum === 0 ? pWpNum.toFixed(6) : pWpNum.toExponential(3);
                 document.getElementById('modal-detail-lnp').textContent = Number(crop.lnP).toFixed(4);
-                document.getElementById('modal-detail-topsis').textContent = Number(crop.V_TOPSIS).toFixed(6) + ' (#' + crop.Rank_TOPSIS + ')';
 
                 const tbody = document.getElementById('modal-detail-rows');
                 tbody.innerHTML = '';
@@ -1603,13 +1629,17 @@
                     const tr = document.createElement('tr');
                     const unit = item.unit ? ' ' + item.unit : '';
                     const pct = Math.max(0, Math.min(100, item.suitability * 100));
+                    const wpContrib = item.wp_contribution !== undefined
+                        ? Number(item.wp_contribution)
+                        : Number(item.weight) * Math.log(Number(item.suitability) + 1e-9);
 
                     tr.innerHTML =
                         '<td><strong>' + item.label + '</strong></td>' +
                         '<td>' + Number(item.input).toFixed(2) + unit + '</td>' +
                         '<td>' + Number(item.mu).toFixed(2) + ' &plusmn; ' + Number(item.sd).toFixed(2) + unit + '</td>' +
                         '<td>' + (Number(item.weight) * 100).toFixed(2) + '%</td>' +
-                        '<td style="white-space:nowrap;"><span class="suit-bar"><span class="suit-fill" style="width:' + pct.toFixed(1) + '%"></span></span><strong>' + pct.toFixed(1) + '%</strong> <span style="color:var(--text-muted);font-size:11.5px;">(' + Number(item.suitability).toFixed(4) + ')</span></td>';
+                        '<td style="white-space:nowrap;"><span class="suit-bar"><span class="suit-fill" style="width:' + pct.toFixed(1) + '%"></span></span><strong>' + pct.toFixed(1) + '%</strong> <span style="color:var(--text-muted);font-size:11.5px;">(' + Number(item.suitability).toFixed(4) + ')</span></td>' +
+                        '<td>' + wpContrib.toFixed(4) + '</td>';
 
                     tbody.appendChild(tr);
                 });

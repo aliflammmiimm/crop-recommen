@@ -21,11 +21,6 @@ class RecommendationHistory extends Model
         'top1_wp_nama_id',
         'top1_wp_score',
         'top1_wp_ln_p',
-        'top1_topsis_kode',
-        'top1_topsis_label',
-        'top1_topsis_nama_id',
-        'top1_topsis_score',
-        'agreement_status',
         'range_warnings',
         'results_json',
     ];
@@ -44,7 +39,6 @@ class RecommendationHistory extends Model
             'rainfall' => 'float',
             'top1_wp_score' => 'float',
             'top1_wp_ln_p' => 'float',
-            'top1_topsis_score' => 'float',
             'range_warnings' => 'array',
             'results_json' => 'array',
         ];

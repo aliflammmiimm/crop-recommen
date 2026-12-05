@@ -64,10 +64,11 @@ class CropRecommendationBlackBoxTest extends TestCase
         ]);
     }
 
-    public function test_skenario_01_valid_normal_input_produces_recommendation_and_persists_history(): void
+    public function test_skenario_01_valid_normal_input_produces_wp_recommendation_and_persists_history(): void
     {
         $this->get('/')
             ->assertOk()
+            ->assertSee('SPK Weighted Product')
             ->assertSee('Masukkan Data Tanah & Lokasi')
             ->assertSee('Cek Rekomendasi')
             ->assertSee('btn-reset-form', false)
@@ -75,6 +76,7 @@ class CropRecommendationBlackBoxTest extends TestCase
             ->assertSee('Suhu 14h')
             ->assertSee('Kelembapan 14h')
             ->assertSee('Curah Hujan 30h')
+            ->assertDontSee('TOPSIS')
             ->assertDontSee('Contoh: Surabaya');
 
         $this->fakeOpenMeteoKasusSistem();
@@ -90,16 +92,19 @@ class CropRecommendationBlackBoxTest extends TestCase
 
         $response->assertOk()
             ->assertSee('Rami (Jute)')
-            ->assertSee('Sepakat')
+            ->assertSee('Weighted Product (WP)')
+            ->assertSee('Skor WP')
             ->assertSee('28.08 °C')
             ->assertSee('77.00 %')
-            ->assertSee('158.40 mm');
+            ->assertSee('158.40 mm')
+            ->assertDontSee('TOPSIS')
+            ->assertDontSee('Sepakat')
+            ->assertDontSee('Berbeda');
 
         $this->assertDatabaseCount('recommendation_histories', 1);
         $this->assertDatabaseHas('recommendation_histories', [
             'top1_wp_label' => 'jute',
-            'top1_topsis_label' => 'jute',
-            'agreement_status' => 'Sepakat',
+            'top1_wp_kode' => 'A21',
         ]);
     }
 
@@ -196,8 +201,10 @@ class CropRecommendationBlackBoxTest extends TestCase
         $history = RecommendationHistory::first();
         $this->assertNotNull($history);
         $this->assertNotEmpty($history->range_warnings);
-        $this->assertGreaterThanOrEqual(0.0, $history->top1_topsis_score);
-        $this->assertLessThanOrEqual(1.0, $history->top1_topsis_score);
+        $this->assertFalse(is_nan($history->top1_wp_score));
+        $this->assertFalse(is_nan($history->top1_wp_ln_p));
+        $this->assertGreaterThan(0.0, $history->top1_wp_score);
+        $this->assertLessThanOrEqual(1.0, $history->top1_wp_score);
     }
 
     public function test_skenario_07_ph_below_0_or_above_14_is_rejected(): void
@@ -381,7 +388,7 @@ class CropRecommendationBlackBoxTest extends TestCase
         $this->assertSame(22, Crop::count());
     }
 
-    public function test_skenario_13_topsis_scores_within_zero_one_and_sorted_descending(): void
+    public function test_skenario_13_wp_scores_valid_for_all_22_crops_and_no_topsis_data_returned(): void
     {
         $this->fakeOpenMeteoKasusSistem();
 
@@ -397,17 +404,20 @@ class CropRecommendationBlackBoxTest extends TestCase
         $response->assertOk();
         $result = $response->viewData('result');
 
-        $this->assertCount(22, $result['all_crops_topsis']);
-        $prev = INF;
-        foreach ($result['all_crops_topsis'] as $crop) {
-            $this->assertGreaterThanOrEqual(0.0, $crop['V_TOPSIS']);
-            $this->assertLessThanOrEqual(1.0, $crop['V_TOPSIS']);
-            $this->assertLessThanOrEqual($prev, $crop['V_TOPSIS']);
-            $prev = $crop['V_TOPSIS'];
+        $this->assertArrayNotHasKey('topsis_top1', $result);
+        $this->assertArrayNotHasKey('agreement_status', $result);
+        $this->assertArrayNotHasKey('all_crops_topsis', $result);
+        $this->assertCount(22, $result['all_crops']);
+
+        foreach ($result['all_crops'] as $crop) {
+            $this->assertArrayNotHasKey('V_TOPSIS', $crop);
+            $this->assertArrayNotHasKey('Rank_TOPSIS', $crop);
+            $this->assertGreaterThan(0.0, $crop['P_WP']);
+            $this->assertLessThanOrEqual(1.0, $crop['P_WP']);
         }
     }
 
-    public function test_skenario_14_fuzzy_wp_scores_sorted_descending_for_all_22_crops(): void
+    public function test_skenario_14_wp_scores_sorted_descending_for_all_22_crops(): void
     {
         $this->fakeOpenMeteoKasusSistem();
 
@@ -433,10 +443,8 @@ class CropRecommendationBlackBoxTest extends TestCase
         }
     }
 
-    public function test_skenario_15_primary_recommendation_follows_top1_fuzzy_wp_and_shows_berbeda_when_topsis_differs(): void
+    public function test_skenario_15_primary_recommendation_follows_top1_wp_without_topsis_comparison(): void
     {
-        // Kasus_3 weather: temp=19.72702528, humidity=18.28173015, rainfall=143.7630894
-        // Here Fuzzy WP #1 = kidneybeans (Kacang merah), TOPSIS #1 = chickpea (Kacang arab) -> Berbeda
         $this->fakeOpenMeteoArrays(
             array_fill(0, 30, 19.72702528),
             array_fill(0, 30, 18.28173015),
@@ -454,13 +462,12 @@ class CropRecommendationBlackBoxTest extends TestCase
 
         $response->assertOk()
             ->assertSee('Kacang merah (Kidneybeans)')
-            ->assertSee('Berbeda')
-            ->assertSee('TOPSIS #1: Kacang arab');
+            ->assertDontSee('TOPSIS')
+            ->assertDontSee('Sepakat')
+            ->assertDontSee('Berbeda');
 
         $this->assertDatabaseHas('recommendation_histories', [
             'top1_wp_label' => 'kidneybeans',
-            'top1_topsis_label' => 'chickpea',
-            'agreement_status' => 'Berbeda',
         ]);
     }
 
@@ -485,18 +492,59 @@ class CropRecommendationBlackBoxTest extends TestCase
             ->assertSee('/images/crops/fallback.svg', false)
             ->assertSee('Detail')
             ->assertSee('Lihat semua 22 tanaman')
+            ->assertSee('Diurutkan berdasarkan nilai Weighted Product', false)
+            ->assertSee('Kontribusi WP', false)
             ->assertSee('Cetak Hasil')
             ->assertSee('@media print', false)
             ->assertSee('modal-detail', false)
-            ->assertSee('modal-all-crops', false);
+            ->assertSee('modal-all-crops', false)
+            ->assertDontSee('TOPSIS')
+            ->assertDontSee('Sepakat')
+            ->assertDontSee('Berbeda');
 
-        // Reload saved history from MySQL/DB via ?history={id}
+        // Reload saved history from DB via ?history={id}
         $history = RecommendationHistory::firstOrFail();
         $this->get('/?history='.$history->id)
             ->assertOk()
             ->assertSee('Rami (Jute)')
-            ->assertSee('Sepakat')
-            ->assertSee('data-iso-time=', false);
+            ->assertSee('data-iso-time=', false)
+            ->assertDontSee('TOPSIS')
+            ->assertDontSee('Sepakat')
+            ->assertDontSee('Berbeda');
+
+        // Verify legacy history row with pre-refactor TOPSIS fields still loads cleanly without TOPSIS in UI
+        $legacyPayload = $history->results_json;
+        $legacyPayload['topsis_top1'] = ['kode' => 'A1', 'label' => 'rice', 'nama_id' => 'Padi', 'V_TOPSIS' => 0.9];
+        $legacyPayload['agreement_status'] = 'Berbeda';
+        $legacyPayload['all_crops'][0]['V_TOPSIS'] = 0.787;
+        $legacyPayload['all_crops'][0]['Rank_TOPSIS'] = 1;
+        unset($legacyPayload['all_crops'][0]['criteria']['N']['wp_contribution']);
+
+        $legacyHistory = RecommendationHistory::create([
+            'n' => 90,
+            'p' => 42,
+            'k' => 43,
+            'ph' => 6.5,
+            'latitude' => -7.2504,
+            'longitude' => 112.7688,
+            'temperature' => 28.08,
+            'humidity' => 77.0,
+            'rainfall' => 158.4,
+            'top1_wp_kode' => 'A21',
+            'top1_wp_label' => 'jute',
+            'top1_wp_nama_id' => 'Rami',
+            'top1_wp_score' => 0.5565,
+            'top1_wp_ln_p' => -0.5861,
+            'range_warnings' => [],
+            'results_json' => $legacyPayload,
+        ]);
+
+        $this->get('/?history='.$legacyHistory->id)
+            ->assertOk()
+            ->assertSee('Rami (Jute)')
+            ->assertDontSee('TOPSIS')
+            ->assertDontSee('Sepakat')
+            ->assertDontSee('Berbeda');
 
         // Verify fallback SVG when a crop photo does not exist
         $tempPhoto = public_path('images/crops/jute.jpg');
