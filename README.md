@@ -1,58 +1,152 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+# SPK Pemilihan Tanaman (Weighted Product & Open-Meteo)
 
-<p align="center">
-<a href="https://github.com/laravel/framework/actions"><img src="https://github.com/laravel/framework/workflows/tests/badge.svg" alt="Build Status"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/dt/laravel/framework" alt="Total Downloads"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/v/laravel/framework" alt="Latest Stable Version"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
-</p>
+Sistem Pendukung Keputusan (SPK) berbasis web menggunakan Laravel untuk memeringkat **22 alternatif tanaman** berdasarkan kondisi hara dan pH tanah (`N`, `P`, `K`, `pH`) serta data cuaca lokasi secara real-time.
 
-## About Laravel
+## Deskripsi
 
-Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:
+Aplikasi ini membantu merekomendasikan tanaman yang paling sesuai untuk suatu lahan dengan menggabungkan parameter kesuburan tanah yang diinput pengguna dan parameter agroklimat otomatis dari koordinat lokasi:
 
-- [Simple, fast routing engine](https://laravel.com/docs/routing).
-- [Powerful dependency injection container](https://laravel.com/docs/container).
-- Multiple back-ends for [session](https://laravel.com/docs/session) and [cache](https://laravel.com/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/docs/eloquent).
-- Database agnostic [schema migrations](https://laravel.com/docs/migrations).
-- [Robust background job processing](https://laravel.com/docs/queues).
-- [Real-time event broadcasting](https://laravel.com/docs/broadcasting).
+1. **Pengambilan & Agregasi Cuaca (Open-Meteo)**
+   - Mengambil data harian dari Open-Meteo Forecast API dengan jendela `past_days = 14` dan `forecast_days = 16`.
+   - Menghitung rata-rata **14 hari** untuk suhu (`temperature_2m_mean`) dan kelembapan relatif (`relative_humidity_2m_mean`).
+   - Menghitung total **30 hari** untuk curah hujan (`precipitation_sum`).
+2. **Perhitungan Kesesuaian & Pemeringkatan Weighted Product (WP)**
+   - Memuat profil statistik tiap tanaman (`mu` dan `sd`), rentang dataset, serta bobot kriteria hasil model Random Forest (`n_trees = 300`, `seed = 42`) dari `storage/app/spk/model_params.json`.
+   - Menghitung derajat kesesuaian Gaussian (`S_ij` dengan `sigma_add = 1e-6`) pada 7 kriteria (`N`, `P`, `K`, `temperature`, `humidity`, `ph`, `rainfall`).
+   - Menghitung skor Weighted Product dalam skala logaritmik (`ln P_i = sum(w_j * ln(S_ij + eps))` dengan `eps = 1e-9` dan `P_i = exp(ln P_i)`), kemudian mengurutkan 22 tanaman dari nilai `ln P_i` tertinggi.
+3. **Fitur Utama Web**
+   - Input manual `N`, `P`, `K`, `pH`, serta koordinat `latitude` & `longitude` (termasuk deteksi GPS perangkat) dengan pratinjau cuaca otomatis.
+   - Peringatan otomatis apabila nilai input atau cuaca berada di luar rentang dataset.
+   - Panel rekomendasi utama (#1), daftar peringkat teratas, modal perbandingan seluruh 22 tanaman, modal rincian kesesuaian per kriteria (kontribusi WP), fitur cetak hasil (Print/PDF), dan riwayat analisis tersimpan di database.
 
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
+## Sumber Dataset
 
-## Learning Laravel
+### 1. Dataset Tanaman (*Crop Recommendation*)
+- **File lokal**: `research/Crop_recommendation.csv`
+- **Sumber referensi** (tercantum pada `research/Model_SPK_Pemilihan_Tanaman_Final.ipynb`):
+  `https://raw.githubusercontent.com/Harshv2608/Crop_Recommendation/main/data/Crop_recommendation.csv`
+- **Spesifikasi dataset**:
+  - **2.200 baris data**, **7 fitur** (`N`, `P`, `K`, `temperature`, `humidity`, `ph`, `rainfall`), dan **22 kelas tanaman** (masing-masing 100 data per kelas, 0 nilai hilang, 0 data duplikat).
+  - Parameter hasil pra-pemrosesan dan pembobotan diekspor ke `storage/app/spk/model_params.json` agar dapat digunakan langsung oleh backend Laravel tanpa melatih ulang model di server web.
+- **Rentang fitur pada dataset** (sesuai `storage/app/spk/model_params.json`):
+  - `N` (Nitrogen): `0 – 140` mg/kg
+  - `P` (Fosfor): `5 – 145` mg/kg
+  - `K` (Kalium): `5 – 205` mg/kg
+  - `temperature` (Suhu): `8,83 – 43,68` °C
+  - `humidity` (Kelembapan): `14,26 – 99,98` %
+  - `ph` (pH Tanah): `3,50 – 9,94`
+  - `rainfall` (Curah Hujan): `20,21 – 298,56` mm
 
-Laravel has the most extensive and thorough [documentation](https://laravel.com/docs) and video tutorial library of all modern web application frameworks, making it a breeze to get started with the framework.
+### 2. Data Cuaca Real-Time & Prakiraan
+- **Sumber API**: [Open-Meteo Forecast API](https://api.open-meteo.com/v1/forecast) (`https://api.open-meteo.com/v1/forecast`).
 
-In addition, [Laracasts](https://laracasts.com) contains thousands of video tutorials on a range of topics including Laravel, modern PHP, unit testing, and JavaScript. Boost your skills by digging into our comprehensive video library.
+## Dependensi
 
-You can also watch bite-sized lessons with real-world projects on [Laravel Learn](https://laravel.com/learn), where you will be guided through building a Laravel application from scratch while learning PHP fundamentals.
+### Kebutuhan Sistem & Layanan
+- **PHP**: `^8.3` (dengan ekstensi standar Laravel, `curl`/OpenSSL untuk akses API, serta driver PDO SQLite/MySQL)
+- **Composer**
+- **Database**: SQLite atau MySQL / TiDB Cloud
+- **Koneksi Internet**: diperlukan untuk mengambil data cuaca dari Open-Meteo
+- **Node.js & npm** *(opsional, hanya bila ingin menjalankan build Vite pada `package.json`; halaman utama memakai CSS & JavaScript langsung di Blade)*
 
-## Agentic Development
+### Dependensi PHP (`composer.json`)
+- **Production (`require`)**:
+  - `php`: `^8.3`
+  - `laravel/framework`: `^13.17`
+  - `laravel/tinker`: `^3.0`
+- **Development (`require-dev`)**:
+  - `phpunit/phpunit`: `^12.5.12`
+  - `laravel/pint`: `^1.27`
+  - `mockery/mockery`: `^1.6`
+  - `fakerphp/faker`: `^1.23`
+  - `nunomaduro/collision`: `^8.6`
+  - `laravel/pail`: `^1.2.5`
+  - `laravel/pao`: `^1.0.6`
+  - `laravel/boost`: `*`
 
-Laravel's predictable structure and conventions make it ideal for AI coding agents like Claude Code, Cursor, and GitHub Copilot. Install [Laravel Boost](https://laravel.com/docs/ai) to supercharge your AI workflow:
+### Dependensi Frontend (`package.json`)
+- **DevDependencies**:
+  - `vite`: `^8.0.0`
+  - `laravel-vite-plugin`: `^3.1`
+  - `tailwindcss`: `^4.0.0`
+  - `@tailwindcss/vite`: `^4.0.0`
+  - `concurrently`: `^10.0.3`
+- **OptionalDependencies**:
+  - `@laravel/multiplex`: `^0.4.1`
+
+### Deployment
+- Konfigurasi deployment serverless tersedia pada `vercel.json` menggunakan runtime `vercel-php@0.7.4` (region `sin1`).
+
+## Cara Menjalankan
+
+### 1. Instalasi Awal
+Masuk ke direktori proyek dan pasang dependensi Composer:
 
 ```bash
-composer require laravel/boost --dev
-
-php artisan boost:install
+composer install
 ```
 
-Boost provides your agent 15+ tools and skills that help agents build Laravel applications while following best practices.
+### 2. Konfigurasi Environment
+Salin file `.env.example` menjadi `.env`, lalu buat application key:
 
-## Contributing
+```bash
+cp .env.example .env
+php artisan key:generate
+```
 
-Thank you for considering contributing to the Laravel framework! The contribution guide can be found in the [Laravel documentation](https://laravel.com/docs/contributions).
+*(Pada Windows PowerShell, gunakan `Copy-Item .env.example .env`.)*
 
-## Code of Conduct
+### 3. Konfigurasi Database
+Pilih salah satu konfigurasi database pada file `.env`:
 
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
+- **SQLite** (default pada `.env.example`):
+  Pastikan file `database/database.sqlite` sudah dibuat:
+  ```bash
+  touch database/database.sqlite
+  ```
+  *(Pada Windows PowerShell: `New-Item -ItemType File -Path database/database.sqlite -Force`.)*
 
-## Security Vulnerabilities
+- **MySQL / TiDB**:
+  Sesuaikan variabel berikut di `.env`:
+  ```env
+  DB_CONNECTION=mysql
+  DB_HOST=127.0.0.1
+  DB_PORT=3306
+  DB_DATABASE=crop_recommen
+  DB_USERNAME=root
+  DB_PASSWORD=
+  ```
 
-If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com). All security vulnerabilities will be promptly addressed.
+### 4. Migrasi & Seeding Database
+Jalankan migrasi tabel beserta seeder (`DatabaseSeeder` akan menjalankan `CropSeeder` untuk mengisi 22 data tanaman dari `storage/app/spk/model_params.json`):
 
-## License
+```bash
+php artisan migrate --seed
+```
 
-The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+### 5. Build Aset Frontend (Opsional)
+Jika ingin membuild aset Vite dari `package.json`:
+
+```bash
+npm install
+npm run build
+```
+
+### 6. Menjalankan Aplikasi
+Jalankan server lokal Laravel:
+
+```bash
+php artisan serve
+```
+
+Buka browser dan akses `http://localhost:8000`.
+
+### 7. Menjalankan Pengujian & Pengecekan Gaya Kode
+- Menjalankan test suite (PHPUnit):
+  ```bash
+  php vendor/bin/phpunit
+  ```
+- Memeriksa standar format kode (Laravel Pint):
+  ```bash
+  php vendor/bin/pint --test
+  ```
